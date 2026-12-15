@@ -285,6 +285,22 @@ function setSignupMode(on) {
   $('#lgPw').autocomplete = on ? 'new-password' : 'current-password';
   $('#lgErr').textContent = '';
 }
+/* 로그인 실패 이유를 그대로 알려 주기 (서버가 꺼져 있을 때 '비밀번호 틀림'으로 보이지 않게) */
+const SERVER_DOWN = '지금 정산 서버(Supabase)에 연결할 수 없어요. 비밀번호 문제가 아니에요. 관리자에게 알려 주세요. (관리자: Supabase 대시보드에서 프로젝트가 멈춰(Paused) 있는지 확인)';
+function isServerDown(error) {
+  const m = String(error?.message || '');
+  return !error?.status || error.status >= 500 || /failed to fetch|network|load failed|fetch/i.test(m);
+}
+function loginErrorText(error) {
+  const m = String(error?.message || '');
+  if (isServerDown(error)) return SERVER_DOWN;
+  if (/email not confirmed/i.test(m)) return '이메일 확인이 끝나지 않은 계정이에요. 관리자에게 "이메일 확인 끄기"(설치가이드)를 요청하세요.';
+  if (/email logins are disabled|signups are disabled|provider/i.test(m)) return '이메일 로그인이 꺼져 있어요. 관리자에게 Supabase의 Email 로그인 설정을 확인해 달라고 하세요.';
+  if (/invalid api key|apikey|no api key/i.test(m)) return '사이트 설정(열쇠)이 잘못됐어요. 관리자에게 알려 주세요.';
+  if (/too many|rate limit/i.test(m) || error.status === 429) return '로그인 시도가 너무 많아요. 몇 분 뒤에 다시 해 보세요.';
+  if (/invalid login credentials/i.test(m)) return '이메일 또는 비밀번호가 맞지 않아요';
+  return '로그인하지 못했어요: ' + m;
+}
 $('#lgSwitch').addEventListener('click', () => setSignupMode(!signupMode));
 $('#loginForm').addEventListener('input', () => $('#lgErr').textContent = '');
 
@@ -302,7 +318,8 @@ $('#loginForm').addEventListener('submit', async ev => {
       const { data, error } = await sb.auth.signUp({ email, password });
       if (error) {
         const m = error.message || '';
-        $('#lgErr').textContent = /registered|exists/i.test(m) ? '이미 등록된 이메일이에요. 로그인해 주세요.'
+        $('#lgErr').textContent = isServerDown(error) ? SERVER_DOWN
+          : /registered|exists/i.test(m) ? '이미 등록된 이메일이에요. 로그인해 주세요.'
           : /database error|등록되지 않은/i.test(m) ? '관리자가 등록한 이메일이 아니에요. 관리자에게 문의하세요.'
           : '등록하지 못했어요: ' + m;
         return;
@@ -313,7 +330,7 @@ $('#loginForm').addEventListener('submit', async ev => {
       }
     } else {
       const { error } = await sb.auth.signInWithPassword({ email, password });
-      if (error) { $('#lgErr').textContent = '이메일 또는 비밀번호가 맞지 않아요'; return; }
+      if (error) { $('#lgErr').textContent = loginErrorText(error); return; }
     }
     $('#lgPw').value = ''; $('#lgPw2').value = '';
   } finally { btn.disabled = false; }
